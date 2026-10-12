@@ -4,7 +4,7 @@ Server-side JSON-RPC 2.0 endpoint for Java applications.
 
 ## Features
 
-- ✅ **JSON-RPC 2.0 Compliance** - Full specification support
+- ✅ **JSON-RPC 2.0** - Validated request envelopes, responses, notifications, and batches
 - ✅ **Method Registration** - Simple API for registering handlers
 - ✅ **Introspection** - Built-in `__rpc.*` methods for discovery
 - ✅ **Batch Support** - Handle multiple requests in one call
@@ -15,6 +15,8 @@ Server-side JSON-RPC 2.0 endpoint for Java applications.
 - ✅ **Context Passing** - Share data across handlers
 
 ## Installation
+
+The module version is **0.3.0**. The Maven coordinates below identify this release; artifacts built from this source can also be installed into Maven Local.
 
 ### Gradle
 
@@ -30,7 +32,7 @@ dependencies {
 <dependency>
     <groupId>it.carpanese.rpc</groupId>
     <artifactId>rpc-server</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 
@@ -58,6 +60,8 @@ String response = endpoint.handleRequest(request);
 ```
 
 ## Configuration
+
+Requests require `jsonrpc: "2.0"`, a non-empty string method, and object/array parameters when present. Null or scalar parameter containers are invalid. IDs may be strings, finite numbers, or null. Omitted IDs identify notifications; explicit null IDs require responses. Successful null results and null response IDs are retained in the JSON output.
 
 ```java
 RpcOptions options = new RpcOptions()
@@ -104,6 +108,8 @@ endpoint.addMethod("getUser", (params, ctx) -> {
 
 ## Middleware
 
+Request-scoped authentication and transport data can be passed with `endpoint.handleRequest(jsonBody, requestContext)`. Middleware and handlers receive that host-supplied context separately from client parameters, including array parameters.
+
 ```java
 MiddlewareManager middleware = endpoint.getMiddleware();
 
@@ -133,6 +139,8 @@ When `enableIntrospection` is true, these methods are automatically registered:
 
 ## Error Handling
 
+Unexpected handler exceptions return `-32603` with `Internal error` by default (`RpcOptions.setSanitizeErrors(true)`). Keep sanitization enabled in production. Explicit `RpcException` codes, messages, and data are public application errors, so do not put credentials or internal details in them. Malformed JSON produces `-32700`; malformed envelopes produce `-32600`, with a null response ID in either case.
+
 ```java
 endpoint.addMethod("divide", (params, ctx) -> {
     var p = params.getAsJsonObject();
@@ -161,6 +169,12 @@ String batch = "[" +
 String response = endpoint.handleRequest(batch);
 // Returns array of responses
 ```
+
+Invalid elements, including null and scalar entries, return their own invalid-request responses; valid items continue to run. Valid notifications are omitted from the response. A batch of only valid notifications returns an empty body, while an empty batch is an invalid request.
+
+### Safe Mode
+
+`RpcSafeEndpoint` transforms only `params`, `result`, and `error.data`. Method names, IDs, error codes/messages, and the JSON-RPC version stay unchanged. The same envelope, notification, and null-field rules apply in both modes. Safe Mode does not replace authentication or encryption.
 
 ## Integration Examples
 

@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-10-12
+
+### Added
+
+- Optional per-client socket factory and DNS resolver, without exposing Android or OkHttp types in the Java configuration API. Defaults remain unchanged; an explicit socket factory uses direct connections rather than system proxies.
+- Android `RpcClientConfig.useNetwork(Network)` extension to bind RPC sockets and DNS to an explicitly selected network without changing process-wide routing. The app owns network selection and reconnect lifecycle.
+- Regression coverage for default/custom transports and Safe Mode configuration propagation; optional WiFi selection in the Android instrumented checks.
+
+### Fixed
+
+- Validate the actual JSON-RPC envelope before constructing a request: required version, non-empty method, object/array parameters, and string/finite-number/null IDs.
+- Distinguish explicit null IDs from omitted notification IDs, and preserve required null response fields in standard and Safe Mode.
+- Return independent invalid-request responses for malformed batch elements without hiding valid requests or notifications.
+- Keep Safe Mode transformations inside parameters, results, and error data; preserve method names, IDs, and error messages.
+- Reject malformed JSON rather than accepting Gson's lenient syntax, while keeping parse errors distinct from invalid request envelopes.
+
+### Documentation
+
+- Document protocol compatibility, existing default error sanitization, current installation coordinates, and the JDK 21 build requirement.
+- Document opt-in Android network selection, network-loss lifecycle, and physical ESP32 AP/shared-LAN regressions, including the AP run with cellular data left enabled.
+
+### Compatibility
+
+- Existing valid calls retain their handler/client APIs. Malformed JSON and invalid request envelopes are now rejected consistently instead of being accepted by lenient parsing.
+- Network selection is opt-in. Clients without a custom socket factory retain their default routing and proxy behavior; an explicit factory bypasses transport proxies to prevent them from bypassing that factory.
+- Java builds require JDK 21. Android network-loss recovery remains application-owned; these changes do not add automatic network switching.
+
 ## [0.2.0] - 2026-09-24
 
 ### Added

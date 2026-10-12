@@ -1,7 +1,11 @@
 package it.carpanese.rpc.core;
 
 import com.google.gson.*;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 
+import java.io.IOException;
+import java.io.StringReader;
 import java.lang.reflect.Type;
 import java.math.BigInteger;
 import java.time.Instant;
@@ -14,10 +18,15 @@ import java.time.format.DateTimeFormatter;
  * - Strings: "hello" -> "S:hello"
  * - Dates: ISO 8601 -> "D:2025-11-26T10:30:00Z"
  * - BigInteger: 123456789 -> "123456789n"
+ *
+ * RPC envelope fields are preserved. Markers apply only to parameters, results,
+ * and error data; they do not encode method names, IDs, or error messages.
+ * Required null response fields are retained in both serialization modes.
  */
 public class RpcSerializer {
 
     private final Gson gson;
+    private final Gson envelopeGson = new GsonBuilder().serializeNulls().create();
     private final boolean safeMode;
 
     /**
@@ -57,54 +66,69 @@ public class RpcSerializer {
             return gson.toJson(toSafeRequestJson(request));
         }
 
-        if (safeMode) {
-            if (obj instanceof RpcResponse response) {
-                return gson.toJson(toSafeResponseJson(response));
-            }
-            if (obj instanceof RpcError error) {
-                return gson.toJson(toSafeErrorJson(error));
-            }
+        if (obj instanceof RpcResponse response) {
+            return gson.toJson(toSafeResponseJson(response));
+        }
+        if (obj instanceof RpcError error) {
+            return gson.toJson(toSafeErrorJson(error));
         }
 
         return gson.toJson(obj);
     }
 
     /**
-     * Deserialize JSON string to object
+     * Deserialize JSON string to object. RpcRequest targets validate the wire
+     * envelope and distinguish omitted IDs from explicit null IDs.
      */
     public <T> T fromJson(String json, Class<T> classOfT) throws JsonSyntaxException {
-        if (safeMode) {
-            JsonElement element = JsonParser.parseString(json);
-
-            if (classOfT == RpcRequest.class) {
-                return classOfT.cast(gson.fromJson(fromSafeRequestJson(element), classOfT));
-            }
+        JsonElement element = parse(json);
+        if (classOfT == RpcRequest.class) {
+            return classOfT.cast(fromRequestJson(element));
+        }
+        if (classOfT == RpcResponse.class || classOfT == RpcError.class || safeMode) {
             if (classOfT == RpcResponse.class) {
-                return classOfT.cast(gson.fromJson(fromSafeResponseJson(element), classOfT));
+                return envelopeGson.fromJson(fromSafeResponseJson(element), classOfT);
             }
             if (classOfT == RpcError.class) {
-                return classOfT.cast(gson.fromJson(fromSafeErrorJson(element), classOfT));
+                return envelopeGson.fromJson(fromSafeErrorJson(element), classOfT);
             }
             if (classOfT == JsonElement.class) {
                 return classOfT.cast(decodeSafe(element));
             }
         }
 
-        return gson.fromJson(json, classOfT);
+        return gson.fromJson(element, classOfT);
     }
 
     /**
      * Deserialize JSON string to object with type
      */
     public <T> T fromJson(String json, Type typeOfT) throws JsonSyntaxException {
-        return gson.fromJson(json, typeOfT);
+        if (typeOfT instanceof Class<?> type) {
+            @SuppressWarnings("unchecked")
+            T result = (T) fromJson(json, type);
+            return result;
+        }
+        return gson.fromJson(parse(json), typeOfT);
     }
 
     /**
      * Parse JSON string to JsonElement
      */
     public JsonElement parse(String json) throws JsonSyntaxException {
-        return JsonParser.parseString(json);
+        try (JsonReader reader = new JsonReader(new StringReader(json))) {
+            reader.setLenient(false);
+            if (reader.peek() == JsonToken.END_DOCUMENT) {
+                throw new JsonSyntaxException("Empty JSON document");
+            }
+            JsonElement element = envelopeGson.getAdapter(JsonElement.class).read(reader);
+            if (reader.peek() != JsonToken.END_DOCUMENT) {
+                throw new JsonSyntaxException("Unexpected data after JSON document");
+            }
+            return element;
+        } catch (IOException | IllegalStateException e) {
+            throw new JsonSyntaxException(e);
+        }
     }
 
     /**
@@ -199,18 +223,38 @@ public class RpcSerializer {
         if (request.getParams() != null && !request.getParams().isJsonNull()) {
             result.add("params", encodeSafe(request.getParams()));
         }
-        if (request.getId() != null) {
-            result.add("id", gson.toJsonTree(request.getId()));
+        if (!request.isNotification()) {
+            result.add("id", envelopeGson.toJsonTree(request.getId()));
         }
         return result;
     }
 
-    private JsonElement fromSafeRequestJson(JsonElement element) {
-        JsonObject result = element.getAsJsonObject().deepCopy();
-        if (result.has("params")) {
-            result.add("params", decodeSafe(result.get("params")));
+    private RpcRequest fromRequestJson(JsonElement element) {
+        if (!element.isJsonObject()) {
+            throw new JsonSyntaxException("Invalid request: expected an object");
         }
-        return result;
+        JsonObject request = element.getAsJsonObject();
+        if (!isString(request.get("jsonrpc")) || !"2.0".equals(request.get("jsonrpc").getAsString())
+                || !isString(request.get("method")) || request.get("method").getAsString().isEmpty()) {
+            throw new JsonSyntaxException("Invalid JSON-RPC request envelope");
+        }
+        JsonElement params = request.get("params");
+        if (params != null && !params.isJsonObject() && !params.isJsonArray()) {
+            throw new JsonSyntaxException("Invalid request parameters: expected an object or array");
+        }
+        JsonElement id = request.get("id");
+        if (id != null && !id.isJsonNull()
+                && (!id.isJsonPrimitive() || (!id.getAsJsonPrimitive().isString()
+                    && !id.getAsJsonPrimitive().isNumber())
+                    || (id.getAsJsonPrimitive().isNumber() && !Double.isFinite(id.getAsDouble())))) {
+            throw new JsonSyntaxException("Invalid request ID");
+        }
+        return new RpcRequest(request.get("method").getAsString(), decodeSafe(params),
+                id == null ? null : envelopeGson.fromJson(id, Object.class), id != null && id.isJsonNull());
+    }
+
+    private boolean isString(JsonElement value) {
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString();
     }
 
     private JsonObject toSafeResponseJson(RpcResponse response) {
@@ -221,7 +265,7 @@ public class RpcSerializer {
         } else {
             result.add("result", encodeSafe(response.getResult()));
         }
-        result.add("id", response.getId() == null ? JsonNull.INSTANCE : gson.toJsonTree(response.getId()));
+        result.add("id", envelopeGson.toJsonTree(response.getId()));
         return result;
     }
 
@@ -239,7 +283,7 @@ public class RpcSerializer {
     private JsonObject toSafeErrorJson(RpcError error) {
         JsonObject result = new JsonObject();
         result.addProperty("code", error.getCode());
-        result.add("message", encodeSafe(new JsonPrimitive(error.getMessage())));
+        result.addProperty("message", error.getMessage());
         if (error.getData() != null && !error.getData().isJsonNull()) {
             result.add("data", encodeSafe(error.getData()));
         }
@@ -248,9 +292,6 @@ public class RpcSerializer {
 
     private JsonElement fromSafeErrorJson(JsonElement element) {
         JsonObject result = element.getAsJsonObject().deepCopy();
-        if (result.has("message")) {
-            result.add("message", decodeSafe(result.get("message")));
-        }
         if (result.has("data")) {
             result.add("data", decodeSafe(result.get("data")));
         }

@@ -68,7 +68,7 @@ public class RpcEndpoint {
         }
 
         // Initialize serializers
-        this.gson = new GsonBuilder().create();
+        this.gson = new GsonBuilder().serializeNulls().create();
         this.serializer = new RpcSerializer(this.options.isSafeEnabled());
 
         // Register introspection methods if enabled
@@ -199,7 +199,7 @@ public class RpcEndpoint {
         Object effectiveContext = requestContext != null ? requestContext : context;
         try {
             // Detect batch vs single request
-            JsonElement element = JsonParser.parseString(jsonRequest);
+            JsonElement element = serializer.parse(jsonRequest);
 
             if (element.isJsonArray()) {
                 if (!options.isEnableBatch()) {
@@ -229,12 +229,14 @@ public class RpcEndpoint {
                 RpcResponse response = handleSingleRequest(request, effectiveContext);
 
                 // Notifications return no response
-                if (request.getId() == null) {
+                if (request.isNotification()) {
                     return "";
                 }
 
                 return serializeResponse(response);
             }
+        } catch (RpcException e) {
+            return serializeResponse(createErrorResponse(null, e));
         } catch (JsonSyntaxException e) {
             if (logger != null) {
                 logger.error("Parse error", null, e);
@@ -319,7 +321,7 @@ public class RpcEndpoint {
                 RpcResponse response = handleSingleRequest(request, requestContext);
 
                 // Don't include notification responses
-                if (request.getId() != null) {
+                if (!request.isNotification()) {
                     responses.add(responseToJsonTree(response));
                 }
             } catch (Exception e) {
@@ -339,24 +341,20 @@ public class RpcEndpoint {
         return gson.toJson(responses);
     }
 
-    private RpcRequest parseRequest(JsonElement element) {
-        if (options.isSafeEnabled()) {
+    private RpcRequest parseRequest(JsonElement element) throws RpcException {
+        try {
             return serializer.fromJson(element.toString(), RpcRequest.class);
+        } catch (JsonParseException e) {
+            throw new RpcException(RpcError.INVALID_REQUEST, "Invalid request", e);
         }
-
-        return gson.fromJson(element, RpcRequest.class);
     }
 
     private String serializeResponse(RpcResponse response) {
-        if (options.isSafeEnabled()) {
-            return serializer.toJson(response);
-        }
-
-        return gson.toJson(response);
+        return serializer.toJson(response);
     }
 
     private JsonElement responseToJsonTree(RpcResponse response) {
-        return JsonParser.parseString(serializeResponse(response));
+        return serializer.parse(serializeResponse(response));
     }
 
     /**
@@ -368,7 +366,7 @@ public class RpcEndpoint {
                 "Invalid JSON-RPC version. Must be '2.0'");
         }
 
-        if (request.getMethod() == null || request.getMethod().trim().isEmpty()) {
+        if (request.getMethod() == null || request.getMethod().isEmpty()) {
             throw new RpcException(RpcError.INVALID_REQUEST, "Method name is required");
         }
     }
@@ -450,7 +448,7 @@ public class RpcEndpoint {
         addMethod(introspectionPrefix + ".version", (params, ctx) -> {
             JsonObject result = new JsonObject();
             result.addProperty("toolkit", "rpc-java-toolkit");
-            result.addProperty("version", "0.2.0");
+            result.addProperty("version", "0.3.0");
             result.addProperty("javaVersion", System.getProperty("java.version"));
             return result;
         }, new MethodConfig()

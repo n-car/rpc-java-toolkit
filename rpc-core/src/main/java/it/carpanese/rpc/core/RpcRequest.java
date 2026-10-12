@@ -18,21 +18,27 @@ public class RpcRequest {
     private final String method;
     private final JsonElement params;
     private final Object id;
+    private final transient boolean explicitNullId;
 
     /**
      * Creates a new RPC request
      *
      * @param method The method name to call
-     * @param params The method parameters (can be null)
-     * @param id The request ID (null for notifications)
+     * @param params Object/array parameters; Java null omits the wire member
+     * @param id The request ID (Java null creates a notification in this constructor)
      */
     public RpcRequest(String method, @Nullable JsonElement params, @Nullable Object id) {
+        this(method, params, id, false);
+    }
+
+    RpcRequest(String method, @Nullable JsonElement params, @Nullable Object id, boolean explicitNullId) {
         if (method == null || method.isEmpty()) {
             throw new IllegalArgumentException("Method name cannot be null or empty");
         }
         this.method = method;
         this.params = params != null ? params : JsonNull.INSTANCE;
         this.id = id;
+        this.explicitNullId = explicitNullId;
     }
 
     /**
@@ -67,10 +73,11 @@ public class RpcRequest {
     }
 
     /**
-     * Check if this is a notification (no response expected)
+     * Check if this is a notification (no response expected).
+     * An explicit null ID parsed from the wire is a request, not a notification.
      */
     public boolean isNotification() {
-        return id == null;
+        return id == null && !explicitNullId;
     }
 
     @Override

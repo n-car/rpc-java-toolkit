@@ -13,6 +13,7 @@ Beta JSON-RPC 2.0 toolkit for Java and Android. Multi-module architecture suppor
 ## Project Status
 
 - Beta package published on Maven Central as `it.carpanese.rpc`.
+- Current source version: **0.3.0**; see the [release notes](CHANGELOG.md#030---2026-10-12). The Maven Central badge reports registry availability; local artifacts can also be built with `publishToMavenLocal`.
 - Java 21 is required by the current Gradle build.
 - Standard JSON-RPC 2.0 remains the default behavior.
 - Optional RPC Toolkit Safe Mode interoperability is implemented in the core serializer/client paths.
@@ -39,13 +40,13 @@ Core types and serialization for JSON-RPC 2.0.
 <dependency>
     <groupId>it.carpanese.rpc</groupId>
     <artifactId>rpc-core</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 
 **Gradle:**
 ```gradle
-implementation 'it.carpanese.rpc:rpc-core:0.2.0'
+implementation 'it.carpanese.rpc:rpc-core:0.3.0'
 ```
 
 ### rpc-server
@@ -64,19 +65,20 @@ Server-side JSON-RPC 2.0 endpoint for Java applications.
 <dependency>
     <groupId>it.carpanese.rpc</groupId>
     <artifactId>rpc-server</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 
 **Gradle:**
 ```gradle
-implementation 'it.carpanese.rpc:rpc-server:0.2.0'
+implementation 'it.carpanese.rpc:rpc-server:0.3.0'
 ```
 
 ### rpc-client
 HTTP client for making RPC calls (OkHttp-based).
 - Thread-safe client
 - Timeout configuration
+- Optional per-client socket factory and DNS resolver
 - Authentication support
 - Compatible with Express, PHP, .NET, Arduino, Java servers
 
@@ -85,25 +87,26 @@ HTTP client for making RPC calls (OkHttp-based).
 <dependency>
     <groupId>it.carpanese.rpc</groupId>
     <artifactId>rpc-client</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 
 **Gradle:**
 ```gradle
-implementation 'it.carpanese.rpc:rpc-client:0.2.0'
+implementation 'it.carpanese.rpc:rpc-client:0.3.0'
 ```
 
 ### rpc-android
 Android-specific extensions with Kotlin Coroutines, LiveData, Flow, and Retrofit support.
 - `RpcClientKt` - Coroutine-based client
+- `RpcClientConfig.useNetwork(Network)` - Optional per-client Android network binding
 - `RpcViewModel` - ViewModel with LiveData
 - `RpcFlow` - Reactive Flow API
 - `RetrofitRpcClient` - Retrofit integration
 
 **Gradle:**
 ```gradle
-implementation 'it.carpanese.rpc:rpc-android:0.2.0'
+implementation 'it.carpanese.rpc:rpc-android:0.3.0'
 ```
 
 ## Quick Start
@@ -203,10 +206,10 @@ For ViewModel, Flow, Retrofit, and Android instrumentation details, see [Android
 ## Features
 
 ### Core Features
-- **JSON-RPC 2.0 Compliance** - Full specification support
+- **JSON-RPC 2.0** - Validated request envelopes, responses, notifications, and batches
 - **Safe Mode** - Type-safe serialization (S:, D:, n)
 - **Multi-Module** - Use only what you need
-- **Cross-Platform** - Works with entire RPC Toolkit ecosystem
+- **Cross-Platform** - Shared wire contract with the RPC Toolkit ecosystem
 - **Thread-Safe** - Concurrent requests supported
 - **Timeout Control** - Configurable timeouts
 - **Authentication** - Bearer token support
@@ -251,6 +254,8 @@ RpcClient client = new RpcClient(url, config);
 // BigInteger:  123456789 → "123456789n"
 ```
 
+These markers apply only to `params`, `result`, and `error.data`. Method names, IDs, protocol versions, error codes, and error messages remain unchanged. Safe Mode is serialization, not authentication or encryption.
+
 ### Error Handling
 
 ```java
@@ -292,7 +297,14 @@ rpcResultFlowAs<List<Item>>(url) {
 
 ## Cross-Platform Compatibility
 
-Works seamlessly with:
+The shared protocol requires `jsonrpc: "2.0"`, a non-empty string method, and object/array parameters when present. Omit `params` instead of sending a null or scalar container. IDs may be strings, finite numbers, or null. Only an omitted ID denotes a notification: an explicit `"id": null` receives a response. Required `"result": null` and `"id": null` fields are preserved.
+
+Malformed JSON returns `-32700`; invalid request envelopes return `-32600`, both with null IDs. Invalid batch elements return their own errors, and valid notifications remain silent. Handler context is supplied by the host and is never taken from positional parameters. Unexpected handler exceptions remain sanitized by default (`setSanitizeErrors(true)`); intentional `RpcException` messages are public application errors.
+
+`RpcRequest.notification(...)` and the Java constructor's null-ID argument retain their notification behavior. Deserializing an explicit null ID from the wire preserves it as a request instead.
+
+Interoperability targets include the libraries below. Validate the exact revisions and transport combinations in use; this is not an exhaustive compatibility certification:
+
 - **[rpc-express-toolkit](https://github.com/n-car/rpc-express-toolkit)** - Node.js/Express
 - **[rpc-php-toolkit](https://github.com/n-car/rpc-php-toolkit)** - PHP
 - **[rpc-dotnet-toolkit](https://github.com/n-car/rpc-dotnet-toolkit)** - .NET

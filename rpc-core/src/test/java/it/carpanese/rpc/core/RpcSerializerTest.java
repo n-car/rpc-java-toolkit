@@ -2,6 +2,9 @@ package it.carpanese.rpc.core;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonSyntaxException;
 import com.google.gson.JsonPrimitive;
 import org.junit.jupiter.api.Test;
 
@@ -115,7 +118,7 @@ class RpcSerializerTest {
         RpcResponse response = new RpcResponse(new RpcError(-32042, "Domain failure", data), 1);
         String json = serializer.toJson(response);
 
-        assertTrue(json.contains("\"message\":\"S:Domain failure\""));
+        assertTrue(json.contains("\"message\":\"Domain failure\""));
         assertTrue(json.contains("\"markerString\":\"S:S:error-data-literal\""));
         assertTrue(json.contains("\"plain\":\"S:hello\""));
 
@@ -170,5 +173,86 @@ class RpcSerializerTest {
         assertTrue(response.isSuccess());
         assertFalse(response.isError());
         assertNotNull(response.getResult());
+    }
+
+    @Test
+    void testSafeModeNeverTransformsEnvelopeStrings() {
+        RpcSerializer serializer = new RpcSerializer(true);
+        JsonObject params = new JsonObject();
+        params.addProperty("value", "S:literal");
+        RpcRequest request = new RpcRequest("S:method", params, "D:request-id");
+
+        JsonObject wire = JsonParser.parseString(serializer.toJson(request)).getAsJsonObject();
+        assertEquals("2.0", wire.get("jsonrpc").getAsString());
+        assertEquals("S:method", wire.get("method").getAsString());
+        assertEquals("D:request-id", wire.get("id").getAsString());
+        assertEquals("S:S:literal", wire.getAsJsonObject("params").get("value").getAsString());
+
+        RpcRequest decoded = serializer.fromJson(wire.toString(), RpcRequest.class);
+        assertEquals("S:method", decoded.getMethod());
+        assertEquals("D:request-id", decoded.getId());
+        assertEquals(params, decoded.getParams());
+
+        RpcResponse response = new RpcResponse(new RpcError(-32042, "S:public message", params), "S:id");
+        JsonObject responseWire = JsonParser.parseString(serializer.toJson(response)).getAsJsonObject();
+        assertEquals("S:id", responseWire.get("id").getAsString());
+        assertEquals("S:public message", responseWire.getAsJsonObject("error").get("message").getAsString());
+        RpcResponse decodedResponse = serializer.fromJson(responseWire.toString(), RpcResponse.class);
+        assertEquals("S:id", decodedResponse.getId());
+        assertEquals("S:public message", decodedResponse.getError().getMessage());
+        assertEquals(params, decodedResponse.getError().getData());
+    }
+
+    @Test
+    void testResponseHasExactlyOneResultOrErrorAndRequiredNullId() {
+        for (boolean safe : new boolean[] {false, true}) {
+            RpcSerializer serializer = new RpcSerializer(safe);
+            JsonObject success = JsonParser.parseString(
+                    serializer.toJson(new RpcResponse((JsonElement) null, null))).getAsJsonObject();
+            assertTrue(success.has("result"));
+            assertTrue(success.get("result").isJsonNull());
+            assertTrue(success.has("id"));
+            assertTrue(success.get("id").isJsonNull());
+            assertFalse(success.has("error"));
+
+            JsonObject error = JsonParser.parseString(
+                    serializer.toJson(new RpcResponse(RpcError.invalidRequest(), null))).getAsJsonObject();
+            assertTrue(error.has("error"));
+            assertFalse(error.has("result"));
+            assertTrue(error.get("id").isJsonNull());
+        }
+    }
+
+    @Test
+    void testExplicitNullIdIsNotANotification() {
+        for (boolean safe : new boolean[] {false, true}) {
+            RpcSerializer serializer = new RpcSerializer(safe);
+            RpcRequest request = serializer.fromJson(
+                    "{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":null}", RpcRequest.class);
+            assertFalse(request.isNotification());
+            assertTrue(JsonParser.parseString(serializer.toJson(request)).getAsJsonObject().get("id").isJsonNull());
+
+            RpcRequest notification = serializer.fromJson(
+                    "{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}", RpcRequest.class);
+            assertTrue(notification.isNotification());
+            assertFalse(JsonParser.parseString(serializer.toJson(notification)).getAsJsonObject().has("id"));
+            assertTrue(new RpcRequest("ping", null, null).isNotification());
+        }
+    }
+
+    @Test
+    void testParserRejectsNonJsonLiteralsAndTrailingData() {
+        for (boolean safe : new boolean[] {false, true}) {
+            RpcSerializer serializer = new RpcSerializer(safe);
+            for (String malformed : new String[] {
+                    "", "NaN", "[Infinity]", "{'value':1}", "{value:1}", "{} {}",
+                    "{\"jsonrpc\":\"2.0\",\"result\":NaN,\"id\":1}"
+            }) {
+                assertThrows(JsonSyntaxException.class, () -> serializer.parse(malformed), malformed);
+                assertThrows(JsonSyntaxException.class, () -> serializer.fromJson(malformed, RpcResponse.class), malformed);
+            }
+            assertTrue(serializer.parse("null").isJsonNull());
+            assertEquals("NaN", serializer.parse("\"NaN\"").getAsString());
+        }
     }
 }

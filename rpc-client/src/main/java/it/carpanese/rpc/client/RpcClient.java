@@ -7,7 +7,9 @@ import okhttp3.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.net.SocketFactory;
 import java.io.IOException;
+import java.net.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -54,11 +56,20 @@ public class RpcClient implements AutoCloseable {
         }
 
         // Build HTTP client
-        this.httpClient = new OkHttpClient.Builder()
+        OkHttpClient.Builder httpBuilder = new OkHttpClient.Builder()
                 .connectTimeout(config.getConnectTimeout())
                 .readTimeout(config.getReadTimeout())
-                .writeTimeout(config.getWriteTimeout())
-                .build();
+                .writeTimeout(config.getWriteTimeout());
+        SocketFactory socketFactory = config.getSocketFactory();
+        RpcClientConfig.DnsResolver dnsResolver = config.getDnsResolver();
+        if (socketFactory != null) {
+            // SOCKS proxies can bypass a custom socket factory in OkHttp.
+            httpBuilder.socketFactory(socketFactory).proxy(Proxy.NO_PROXY);
+        }
+        if (dnsResolver != null) {
+            httpBuilder.dns(dnsResolver::lookup);
+        }
+        this.httpClient = httpBuilder.build();
 
         log.info("RPC Client initialized: url={}, safeMode={}", url, safeMode);
     }

@@ -126,7 +126,7 @@ class RpcClientTest {
         try (RpcClient safeClient = new RpcClient(server.url("/rpc").toString(), config)) {
             String responseJson = "["
                     + "{\"jsonrpc\":\"2.0\",\"result\":\"S:pong\",\"id\":1},"
-                    + "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"S:Method not found\"},\"id\":2}"
+                    + "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":2}"
                     + "]";
             server.enqueue(new MockResponse()
                     .setBody(responseJson)

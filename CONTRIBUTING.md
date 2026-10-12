@@ -37,9 +37,9 @@ Thank you for your interest in contributing!
 ## Development Setup
 
 ### Requirements
-- JDK 11+
-- Android SDK (for Android module)
-- Gradle 8.0+
+- JDK 21 for the current build
+- Android SDK 34 (for the Android module)
+- The checked-in Gradle wrapper; see [Building](docs/BUILDING.md)
 
 ### Build
 ```bash
@@ -60,12 +60,12 @@ Thank you for your interest in contributing!
 ## Module Guidelines
 
 ### rpc-core
-- Pure Java 11
+- Pure Java, currently compiled for Java 21
 - No external dependencies except Gson
 - Well-documented public APIs
 
 ### rpc-client
-- Java 11
+- Java, currently compiled for Java 21
 - OkHttp for HTTP
 - SLF4J for logging
 - Thread-safe operations
@@ -89,6 +89,8 @@ Thank you for your interest in contributing!
 - Add JavaDoc/KDoc comments
 - Include code examples
 - Update CHANGELOG.md
+
+Keep all maintained documentation, JavaDoc/KDoc, and example comments in English. Record upcoming changes under `Unreleased`; move an approved release into a dated version section before tagging. Confirm registry publication separately rather than treating the source version or tag as proof of availability. Update the root Gradle version, runtime introspection version, and current installation examples together; historical changelog entries remain unchanged.
 
 ## License
 

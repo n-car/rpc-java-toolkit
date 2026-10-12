@@ -66,7 +66,9 @@ public class RpcSafeClient extends RpcClient {
                 .setConnectTimeout(userConfig.getConnectTimeout())
                 .setReadTimeout(userConfig.getReadTimeout())
                 .setWriteTimeout(userConfig.getWriteTimeout())
-                .setHeaders(userConfig.getHeaders());
+                .setHeaders(userConfig.getHeaders())
+                .setSocketFactory(userConfig.getSocketFactory())
+                .setDnsResolver(userConfig.getDnsResolver());
 
         return safeConfig;
     }

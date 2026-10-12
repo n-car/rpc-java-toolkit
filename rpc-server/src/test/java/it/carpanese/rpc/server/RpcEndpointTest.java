@@ -3,6 +3,8 @@ package it.carpanese.rpc.server;
 import it.carpanese.rpc.core.RpcError;
 import it.carpanese.rpc.core.RpcException;
 import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -175,8 +177,6 @@ class RpcEndpointTest {
 
     @Test
     void testHandleInvalidRequest() {
-        // Test with empty method name instead of wrong jsonrpc version
-        // (jsonrpc field is final in RpcRequest so wrong version can't be deserialized)
         String request = "{\"jsonrpc\":\"2.0\",\"method\":\"\",\"id\":1}";
         String response = endpoint.handleRequest(request);
 
@@ -214,5 +214,93 @@ class RpcEndpointTest {
         assertNotNull(response);
         assertTrue(response.contains("\"toolkit\":\"rpc-java-toolkit\""));
         assertTrue(response.contains("\"javaVersion\""));
+    }
+
+    @Test
+    void testInvalidEnvelopesRespondEvenWithoutIdAndNeverExecute() {
+        String[] invalidRequests = {
+            "null", "true", "1", "\"request\"", "{}",
+            "{\"method\":\"probe\"}",
+            "{\"jsonrpc\":\"1.0\",\"method\":\"probe\",\"id\":1}",
+            "{\"jsonrpc\":2.0,\"method\":\"probe\",\"id\":1}",
+            "{\"jsonrpc\":\"2.0\",\"method\":42}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"probe\",\"params\":null,\"id\":1}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"probe\",\"params\":true}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"probe\",\"params\":1}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"probe\",\"params\":\"x\"}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"probe\",\"id\":true}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"probe\",\"id\":1e9999}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"probe\",\"id\":{}}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"probe\",\"id\":[]}"
+        };
+        for (boolean safe : new boolean[] {false, true}) {
+            RpcEndpoint tested = new RpcEndpoint(null, new RpcOptions().setEnableLogging(false).setSafeEnabled(safe));
+            int[] calls = {0};
+            tested.addMethod("probe", (params, ctx) -> { calls[0]++; return null; });
+            for (String invalid : invalidRequests) {
+                JsonObject response = JsonParser.parseString(tested.handleRequest(invalid)).getAsJsonObject();
+                assertEquals(RpcError.INVALID_REQUEST, response.getAsJsonObject("error").get("code").getAsInt(), invalid);
+                assertTrue(response.has("id") && response.get("id").isJsonNull(), invalid);
+                assertFalse(response.has("result"));
+            }
+            assertEquals(0, calls[0]);
+        }
+    }
+
+    @Test
+    void testExplicitNullIdAndNullResultArePreserved() {
+        endpoint.addMethod("nothing", (params, ctx) -> null);
+        JsonObject response = JsonParser.parseString(endpoint.handleRequest(
+                "{\"jsonrpc\":\"2.0\",\"method\":\"nothing\",\"id\":null}")).getAsJsonObject();
+        assertTrue(response.has("id") && response.get("id").isJsonNull());
+        assertTrue(response.has("result") && response.get("result").isJsonNull());
+        assertFalse(response.has("error"));
+        assertEquals("", endpoint.handleRequest("{\"jsonrpc\":\"2.0\",\"method\":\"nothing\"}"));
+    }
+
+    @Test
+    void testBatchIncludesInvalidRequestsAndExplicitNullIdsButNotNotifications() {
+        String request = "[{},{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":null},"
+                + "{\"jsonrpc\":\"2.0\",\"method\":\"echo\"}]";
+        var responses = JsonParser.parseString(endpoint.handleRequest(request)).getAsJsonArray();
+        assertEquals(2, responses.size());
+        assertEquals(RpcError.INVALID_REQUEST, responses.get(0).getAsJsonObject().getAsJsonObject("error").get("code").getAsInt());
+        assertTrue(responses.get(0).getAsJsonObject().get("id").isJsonNull());
+        assertTrue(responses.get(1).getAsJsonObject().get("id").isJsonNull());
+        assertTrue(responses.get(1).getAsJsonObject().get("result").isJsonNull());
+    }
+
+    @Test
+    void testSafeModePreservesEnvelopeAndDecodesOnlyParams() {
+        RpcEndpoint safe = new RpcEndpoint("trusted", new RpcOptions().setEnableLogging(false).setSafeEnabled(true));
+        safe.addMethod("S:echo", (params, ctx) -> {
+            assertEquals("trusted", ctx);
+            assertEquals("S:literal", params.getAsJsonArray().get(0).getAsString());
+            return params;
+        });
+        JsonObject response = JsonParser.parseString(safe.handleRequest(
+                "{\"jsonrpc\":\"2.0\",\"method\":\"S:echo\",\"params\":[\"S:S:literal\"],\"id\":\"S:id\"}")).getAsJsonObject();
+        assertEquals("S:id", response.get("id").getAsString());
+        assertEquals("S:S:literal", response.getAsJsonArray("result").get(0).getAsString());
+    }
+
+    @Test
+    void testFiniteNumericIdsAndUnknownWhitespaceMethodKeepTheirIds() {
+        JsonObject response = JsonParser.parseString(endpoint.handleRequest(
+                "{\"jsonrpc\":\"2.0\",\"method\":\" \",\"id\":1.5}")).getAsJsonObject();
+        assertEquals(RpcError.METHOD_NOT_FOUND, response.getAsJsonObject("error").get("code").getAsInt());
+        assertEquals(1.5, response.get("id").getAsDouble());
+    }
+
+    @Test
+    void testNonJsonNumericLiteralsAreParseErrors() {
+        for (String malformed : new String[] {
+                "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":NaN}",
+                "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[Infinity],\"id\":1}"
+        }) {
+            JsonObject response = JsonParser.parseString(endpoint.handleRequest(malformed)).getAsJsonObject();
+            assertEquals(RpcError.PARSE_ERROR, response.getAsJsonObject("error").get("code").getAsInt());
+            assertTrue(response.get("id").isJsonNull());
+        }
     }
 }

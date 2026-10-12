@@ -112,7 +112,7 @@ class RpcSafeEndpointTest {
         String response = endpoint.handleRequest("{\"jsonrpc\":\"2.0\",\"method\":\"domainError\",\"id\":1}");
 
         assertTrue(response.contains("\"code\":-32042"));
-        assertTrue(response.contains("\"message\":\"S:Domain failure\""));
+        assertTrue(response.contains("\"message\":\"Domain failure\""));
         assertTrue(response.contains("\"markerString\":\"S:S:error-data-literal\""));
         assertTrue(response.contains("\"plain\":\"S:hello\""));
     }
